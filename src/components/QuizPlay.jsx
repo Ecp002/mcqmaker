@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { ChevronRight, RotateCcw, Home, CheckCircle2, XCircle, Info, Award } from "lucide-react";
 import confetti from "canvas-confetti";
 import { db, auth } from "../firebase";
@@ -14,6 +14,15 @@ export default function QuizPlay({ quiz, onBackToDashboard }) {
 
   const currentQuestion = quiz.questions[currentQuestionIdx];
   const totalQuestions = quiz.questions.length;
+
+  const handleNext = () => {
+    if (currentQuestionIdx < totalQuestions - 1) {
+      setCurrentQuestionIdx((prev) => prev + 1);
+      setIsAnswered(false);
+    } else {
+      setQuizFinished(true);
+    }
+  };
 
   // Handle Option Selection
   const handleSelectOption = (optionIdx) => {
@@ -169,15 +178,6 @@ export default function QuizPlay({ quiz, onBackToDashboard }) {
     recordQuizAttempt();
   }, [quizFinished]);
 
-  const handleNext = () => {
-    if (currentQuestionIdx < totalQuestions - 1) {
-      setCurrentQuestionIdx((prev) => prev + 1);
-      setIsAnswered(false);
-    } else {
-      setQuizFinished(true);
-    }
-  };
-
   const handleRetry = () => {
     setCurrentQuestionIdx(0);
     setSelectedAnswers({});
@@ -301,21 +301,22 @@ export default function QuizPlay({ quiz, onBackToDashboard }) {
         <div className="options-grid">
           {currentQuestion.options.map((option, idx) => {
             const letter = ["A", "B", "C", "D"][idx];
-            let optionClass = "";
             let statusIcon = null;
+
+            const optionClass = isAnswered
+              ? (idx === currentQuestion.correctIndex
+                  ? "correct"
+                  : userAnswerIdx === idx
+                  ? "wrong"
+                  : "disabled")
+              : "interactive";
 
             if (isAnswered) {
               if (idx === currentQuestion.correctIndex) {
-                optionClass = "correct";
                 statusIcon = <CheckCircle2 className="option-status-icon text-success" />;
               } else if (userAnswerIdx === idx) {
-                optionClass = "wrong";
                 statusIcon = <XCircle className="option-status-icon text-danger" />;
-              } else {
-                optionClass = "disabled";
               }
-            } else {
-              optionClass = "interactive";
             }
 
             return (

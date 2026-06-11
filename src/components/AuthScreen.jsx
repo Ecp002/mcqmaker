@@ -1,9 +1,9 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { signInWithPopup } from "firebase/auth";
 import { auth, googleProvider } from "../firebase";
 import { Brain, Sparkles, BookOpen, Layers, AlertCircle } from "lucide-react";
 
-export default function AuthScreen() {
+export default function AuthScreen({ onDevBypass }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -97,6 +97,28 @@ export default function AuthScreen() {
             </>
           )}
         </button>
+
+        {import.meta.env.DEV && (
+          <button
+            type="button"
+            onClick={onDevBypass}
+            className="dev-bypass-btn"
+            style={{
+              marginTop: "12px",
+              background: "rgba(255, 255, 255, 0.05)",
+              border: "1px dashed rgba(255, 255, 255, 0.2)",
+              color: "var(--text-secondary)",
+              padding: "10px",
+              borderRadius: "8px",
+              cursor: "pointer",
+              width: "100%",
+              fontSize: "0.85rem",
+              transition: "all 0.2s"
+            }}
+          >
+            Dev Bypass Authentication (Local Only)
+          </button>
+        )}
 
         <p className="auth-footer">
           Authorized domains only. Standard credentials saved securely in sandbox env.

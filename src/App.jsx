@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { onAuthStateChanged } from "firebase/auth";
 import { auth } from "./firebase";
 import AuthScreen from "./components/AuthScreen";
@@ -37,11 +37,20 @@ export default function App() {
     );
   }
 
+  const handleDevBypass = () => {
+    setUser({
+      uid: "dev-mock-user-123",
+      displayName: "Developer Guest",
+      email: "developer@mcqmaker.local",
+      photoURL: null
+    });
+  };
+
   return (
     <div className="app-viewport">
       <ParticleBackground />
       {!user ? (
-        <AuthScreen />
+        <AuthScreen onDevBypass={handleDevBypass} />
       ) : activeQuiz ? (
         <QuizPlay 
           quiz={activeQuiz} 

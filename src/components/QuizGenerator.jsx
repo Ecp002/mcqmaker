@@ -1,6 +1,6 @@
-import React, { useState, useRef } from "react";
+import { useState, useRef } from "react";
 import { Upload, FileText, Image as ImageIcon, Sparkles, Sliders, Trash2, AlertCircle, Brain } from "lucide-react";
-import { generateQuizFromText, generateQuizFromImage } from "../groq";
+import { generateQuizFromText, extractTextFromImage } from "../groq";
 
 export default function QuizGenerator({ onQuizGenerated }) {
   const [activeTab, setActiveTab] = useState("text"); // text, doc, image
@@ -23,14 +23,15 @@ export default function QuizGenerator({ onQuizGenerated }) {
   const [loading, setLoading] = useState(false);
   const [loadingStage, setLoadingStage] = useState("");
   const [error, setError] = useState("");
+  const [dragActive, setDragActive] = useState(false);
 
   const fileInputRef = useRef(null);
   const imageInputRef = useRef(null);
 
   // Setup timers for simulated neural status updates
-  const startLoadingAnimation = () => {
+  const startLoadingAnimation = (customStages) => {
     setLoading(true);
-    const stages = [
+    const stages = customStages || [
       "Analyzing note structure...",
       "Extracting critical key concepts...",
       "Consulting Groq AI neural engine...",
@@ -49,33 +50,152 @@ export default function QuizGenerator({ onQuizGenerated }) {
       }
     }, 2500);
 
-    return interval;
+    return {
+      intervalId: interval,
+      updateStage: (stageName) => {
+        setLoadingStage(stageName);
+      }
+    };
   };
 
-  // Handle file reader
-  const handleDocChange = (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
+  // Helper to clean extracted text
+  const cleanText = (text) => {
+    if (!text) return "";
+    return text
+      .replace(/\r\n/g, "\n")
+      .replace(/[ \t]+/g, " ")
+      .split("\n")
+      .map(line => line.trim())
+      .filter(line => line.length > 0)
+      .join("\n");
+  };
 
-    if (!file.name.endsWith(".txt") && !file.name.endsWith(".md") && !file.name.endsWith(".json")) {
-      setError("Please upload a text-based file (.txt, .md, or .json).");
+  // CDN loaders for PDF and DOCX extraction
+  const loadPdfJS = () => {
+    return new Promise((resolve, reject) => {
+      if (window.pdfjsLib) {
+        resolve(window.pdfjsLib);
+        return;
+      }
+      const script = document.createElement("script");
+      script.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js";
+      script.onload = () => {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js";
+        resolve(window.pdfjsLib);
+      };
+      script.onerror = () => reject(new Error("Failed to load PDF.js engine."));
+      document.head.appendChild(script);
+    });
+  };
+
+  const extractTextFromPDF = async (file) => {
+    const pdfjsLib = await loadPdfJS();
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = async (e) => {
+        try {
+          const arrayBuffer = e.target.result;
+          const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+          let fullText = "";
+          
+          for (let i = 1; i <= pdf.numPages; i++) {
+            const page = await pdf.getPage(i);
+            const textContent = await page.getTextContent();
+            const pageText = textContent.items.map(item => item.str).join(" ");
+            fullText += pageText + "\n";
+          }
+          resolve(fullText);
+        } catch (err) {
+          reject(err);
+        }
+      };
+      reader.onerror = () => reject(new Error("Failed to read file buffer."));
+      reader.readAsArrayBuffer(file);
+    });
+  };
+
+  const loadMammoth = () => {
+    return new Promise((resolve, reject) => {
+      if (window.mammoth) {
+        resolve(window.mammoth);
+        return;
+      }
+      const script = document.createElement("script");
+      script.src = "https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js";
+      script.onload = () => resolve(window.mammoth);
+      script.onerror = () => reject(new Error("Failed to load DOCX parsing engine."));
+      document.head.appendChild(script);
+    });
+  };
+
+  const extractTextFromDOCX = async (file) => {
+    const mammothLib = await loadMammoth();
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = async (e) => {
+        try {
+          const arrayBuffer = e.target.result;
+          const result = await mammothLib.extractRawText({ arrayBuffer });
+          resolve(result.value);
+        } catch (err) {
+          reject(err);
+        }
+      };
+      reader.onerror = () => reject(new Error("Failed to read file buffer."));
+      reader.readAsArrayBuffer(file);
+    });
+  };
+
+  // Document file processor helper
+  const processDocumentFile = (file) => {
+    const extension = file.name.split('.').pop().toLowerCase();
+    const allowedExtensions = ["txt", "md", "json", "pdf", "docx"];
+
+    if (!allowedExtensions.includes(extension)) {
+      setError("Please upload a valid document (.txt, .md, .json, .pdf, or .docx).");
       return;
     }
 
     setError("");
     setDocFile(file);
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      setDocContent(event.target.result);
-    };
-    reader.readAsText(file);
+
+    if (extension === "pdf") {
+      setDocContent("[Extracting text from PDF in browser...]");
+      extractTextFromPDF(file).then(text => {
+        const cleaned = cleanText(text);
+        if (!cleaned || cleaned.length < 20) {
+          setError("Warning: Could not extract sufficient text from the PDF.");
+        }
+        setDocContent(cleaned);
+      }).catch(err => {
+        console.error(err);
+        setError("Failed to parse PDF in browser: " + err.message);
+        setDocContent("");
+      });
+    } else if (extension === "docx") {
+      setDocContent("[Extracting text from DOCX in browser...]");
+      extractTextFromDOCX(file).then(text => {
+        const cleaned = cleanText(text);
+        if (!cleaned || cleaned.length < 20) {
+          setError("Warning: Could not extract sufficient text from the DOCX.");
+        }
+        setDocContent(cleaned);
+      }).catch(err => {
+        console.error(err);
+        setError("Failed to parse DOCX in browser: " + err.message);
+        setDocContent("");
+      });
+    } else {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        setDocContent(event.target.result);
+      };
+      reader.readAsText(file);
+    }
   };
 
-  // Handle image reader (convert to base64 for Groq Vision)
-  const handleImageChange = (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-
+  // Image file processor helper
+  const processImageFile = (file) => {
     if (!file.type.startsWith("image/")) {
       setError("Please select a valid image file (PNG, JPG, JPEG, WEBP).");
       return;
@@ -91,24 +211,62 @@ export default function QuizGenerator({ onQuizGenerated }) {
     reader.readAsDataURL(file);
   };
 
+  // Handle file reader from picker
+  const handleDocChange = (e) => {
+    const file = e.target.files[0];
+    if (file) processDocumentFile(file);
+  };
+
+  // Handle image reader from picker
+  const handleImageChange = (e) => {
+    const file = e.target.files[0];
+    if (file) processImageFile(file);
+  };
+
+  // Drag and drop events handlers
+  const handleDrag = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === "dragenter" || e.type === "dragover") {
+      setDragActive(true);
+    } else if (e.type === "dragleave") {
+      setDragActive(false);
+    }
+  };
+
+  const handleDocDrop = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(false);
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+      processDocumentFile(e.dataTransfer.files[0]);
+    }
+  };
+
+  const handleImageDrop = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(false);
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+      processImageFile(e.dataTransfer.files[0]);
+    }
+  };
+
   // Generate Action
   const handleGenerate = async (e) => {
     e.preventDefault();
     setError("");
     
-    let inputSource = "";
     if (activeTab === "text") {
       if (!notesText.trim() || notesText.trim().length < 20) {
         setError("Please enter notes content (minimum 20 characters) to generate a high-quality quiz.");
         return;
       }
-      inputSource = notesText;
     } else if (activeTab === "doc") {
       if (!docContent) {
-        setError("Please upload a text file with content.");
+        setError("Please upload a document.");
         return;
       }
-      inputSource = docContent;
     } else if (activeTab === "image") {
       if (!imageBase64) {
         setError("Please upload an image containing study material/notes.");
@@ -116,27 +274,52 @@ export default function QuizGenerator({ onQuizGenerated }) {
       }
     }
 
-    const intervalId = startLoadingAnimation();
+    let animation;
+
+    if (activeTab === "image") {
+      animation = startLoadingAnimation([
+        "Uploading image to Groq Vision...",
+        "Running AI OCR to extract notes & diagrams...",
+        "Analyzing transcribed note structure...",
+        "Consulting Groq AI neural engine...",
+        "Generating multiple-choice options...",
+        "Assembling final interactive quiz..."
+      ]);
+    } else {
+      animation = startLoadingAnimation();
+    }
 
     try {
+      let finalNotesText = "";
       let quizData;
-      if (activeTab === "image") {
-        quizData = await generateQuizFromImage({
-          base64Image: imageBase64,
-          count: questionCount,
-          difficulty,
-          style: quizStyle
-        });
-      } else {
-        quizData = await generateQuizFromText({
-          text: inputSource,
-          count: questionCount,
-          difficulty,
-          style: quizStyle
-        });
+
+      if (activeTab === "text") {
+        finalNotesText = notesText;
+      } else if (activeTab === "doc") {
+        if (docContent.startsWith("[Extracting text")) {
+          throw new Error("Document text extraction is still in progress in your browser. Please wait a moment.");
+        }
+        finalNotesText = docContent;
+      } else if (activeTab === "image") {
+        animation.updateStage("Running AI OCR to extract notes & diagrams...");
+        finalNotesText = await extractTextFromImage({ base64Image: imageBase64 });
+        animation.updateStage("Analyzing transcribed note structure...");
       }
 
-      clearInterval(intervalId);
+      if (!finalNotesText || finalNotesText.trim().length < 20) {
+        throw new Error("The extracted text content is too short (minimum 20 characters) to generate a high-quality quiz.");
+      }
+
+      animation.updateStage("Consulting Groq AI neural engine...");
+
+      quizData = await generateQuizFromText({
+        text: finalNotesText,
+        count: questionCount,
+        difficulty,
+        style: quizStyle
+      });
+
+      clearInterval(animation.intervalId);
       setLoading(false);
 
       if (!quizData?.questions || !Array.isArray(quizData.questions) || quizData.questions.length === 0) {
@@ -149,10 +332,12 @@ export default function QuizGenerator({ onQuizGenerated }) {
         style: quizStyle,
         sourceType: activeTab,
         title: activeTab === "doc" ? docFile.name : activeTab === "image" ? imageFile.name : "Custom Text Notes",
-        sourceContent: activeTab === "image" ? "[Image Uploaded]" : inputSource.substring(0, 150) + "..."
+        sourceContent: finalNotesText.substring(0, 150) + "..."
       });
     } catch (err) {
-      clearInterval(intervalId);
+      if (animation?.intervalId) {
+        clearInterval(animation.intervalId);
+      }
       setLoading(false);
       console.error(err);
       setError(err.message || "An error occurred during quiz generation. Please verify your API Key and network connection.");
@@ -254,17 +439,21 @@ export default function QuizGenerator({ onQuizGenerated }) {
               <div className="file-upload-zone">
                 {!docFile ? (
                   <div 
-                    className="drag-drop-area"
+                    className={`drag-drop-area ${dragActive ? "drag-active" : ""}`}
                     onClick={() => fileInputRef.current.click()}
+                    onDragEnter={handleDrag}
+                    onDragOver={handleDrag}
+                    onDragLeave={handleDrag}
+                    onDrop={handleDocDrop}
                   >
                     <Upload className="upload-placeholder-icon" />
                     <h3>Drag & Drop or Click to Browse</h3>
-                    <p>Supports plain text, markdown, or JSON (.txt, .md, .json)</p>
+                    <p>Supports PDF, DOCX, text, markdown, or JSON (.pdf, .docx, .txt, .md, .json)</p>
                     <input
                       type="file"
                       ref={fileInputRef}
                       className="hidden-file-input"
-                      accept=".txt,.md,.json"
+                      accept=".pdf,.docx,.txt,.md,.json,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
                       onChange={handleDocChange}
                     />
                   </div>
@@ -287,8 +476,12 @@ export default function QuizGenerator({ onQuizGenerated }) {
               <div className="file-upload-zone">
                 {!imageBase64 ? (
                   <div 
-                    className="drag-drop-area"
+                    className={`drag-drop-area ${dragActive ? "drag-active" : ""}`}
                     onClick={() => imageInputRef.current.click()}
+                    onDragEnter={handleDrag}
+                    onDragOver={handleDrag}
+                    onDragLeave={handleDrag}
+                    onDrop={handleImageDrop}
                   >
                     <ImageIcon className="upload-placeholder-icon" />
                     <h3>Upload Study Screenshot / Image</h3>

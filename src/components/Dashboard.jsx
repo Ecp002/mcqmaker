@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { PlusCircle, History, LogOut } from "lucide-react";
 import { auth } from "../firebase";
 import QuizGenerator from "./QuizGenerator";
